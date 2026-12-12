@@ -159,8 +159,9 @@ main() {
     esac
   fi
   case "$VERSION" in
-    ''|*[!A-Za-z0-9._+-]*) die "Sorry, DUET_VERSION must be a release tag containing only letters, numbers, dots, underscores, plus signs, and hyphens." ;;
+    ''|[!A-Za-z0-9]*|*[!A-Za-z0-9._+-]*) die "Sorry, DUET_VERSION must be a release tag containing only letters, numbers, dots, underscores, plus signs, and hyphens." ;;
   esac
+  [ "${#VERSION}" -le 128 ] || die "Sorry, DUET_VERSION must be a release tag containing only letters, numbers, dots, underscores, plus signs, and hyphens."
   VERSIONS_URL="https://raw.githubusercontent.com/$REPO/$VERSION/versions.json"
   download "$VERSIONS_URL" "$TMP_DIR/versions.json"
   ASSET_JSON=""
@@ -172,8 +173,9 @@ main() {
   EXPECTED_SHA="$(printf '%s' "$ASSET_JSON" | sed -n 's/.*"sha256"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
   [ -n "$FILE" ] && [ -n "$EXPECTED_SHA" ] || die "Sorry, the download didn't work. Check your connection and try again."
   case "$FILE" in
-    .*|*[!A-Za-z0-9._+-]*) die "Sorry, the release contains an invalid file name." ;;
+    [!A-Za-z0-9]*|*[!A-Za-z0-9._+-]*) die "Sorry, the release contains an invalid file name." ;;
   esac
+  [ "${#FILE}" -le 255 ] || die "Sorry, the release contains an invalid file name."
   [ "${#EXPECTED_SHA}" -eq 64 ] || die "Sorry, the release contains an invalid SHA-256 checksum."
   case "$EXPECTED_SHA" in
     *[!A-Fa-f0-9]*) die "Sorry, the release contains an invalid SHA-256 checksum." ;;
@@ -183,7 +185,7 @@ main() {
   # --- download + verify --------------------------------------------------
   DOWNLOAD_URL="https://github.com/$REPO/releases/download/$VERSION/$FILE"
   download "$DOWNLOAD_URL" "$TMP_DIR/$FILE"
-  ACTUAL_SHA="$(cd "$TMP_DIR" && $SHA_CMD "$FILE" | awk '{print $1}')"
+  ACTUAL_SHA="$(cd "$TMP_DIR" && $SHA_CMD "$FILE" | awk '{print $1}' | tr 'A-F' 'a-f')"
   [ "$ACTUAL_SHA" = "$EXPECTED_SHA" ] || die "Sorry, the download could not be verified. Nothing was installed. Please try again."
 
   # --- install ------------------------------------------------------------

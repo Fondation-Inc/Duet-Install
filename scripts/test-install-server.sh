@@ -504,6 +504,21 @@ EOF
   grep -Fq '"code":"NODE_VERSION_TOO_OLD"' "$TMP_ROOT/node_old.out" || fail "Expected NODE_VERSION_TOO_OLD error"
   pass "Node.js version check (NODE_VERSION_TOO_OLD)"
 
+  # 13. Test 10: invalid DUET_SERVER_VERSION / DUET_SERVER_REPO fail closed before network access
+  if env -i HOME="$HOME_INSEC" PATH="$PATH" DUET_JSON=1 \
+    DUET_SERVER_VERSION="../outside" \
+    sh "$INSTALLER" >"$TMP_ROOT/bad_ver.out" 2>&1; then
+    fail "Invalid DUET_SERVER_VERSION unexpectedly proceeded"
+  fi
+  grep -Fq '"code":"INVALID_ARGS"' "$TMP_ROOT/bad_ver.out" || fail "Expected INVALID_ARGS for invalid DUET_SERVER_VERSION"
+  if env -i HOME="$HOME_INSEC" PATH="$PATH" DUET_JSON=1 \
+    DUET_SERVER_REPO="bad/repo/extra" \
+    sh "$INSTALLER" >"$TMP_ROOT/bad_repo.out" 2>&1; then
+    fail "Invalid DUET_SERVER_REPO unexpectedly proceeded"
+  fi
+  grep -Fq '"code":"INVALID_ARGS"' "$TMP_ROOT/bad_repo.out" || fail "Expected INVALID_ARGS for invalid DUET_SERVER_REPO"
+  pass "Invalid DUET_SERVER_VERSION and DUET_SERVER_REPO fail closed (INVALID_ARGS)"
+
   printf '\n[test-install-server] ALL CHECKS PASSED\n'
 }
 

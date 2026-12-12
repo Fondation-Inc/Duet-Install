@@ -77,6 +77,10 @@ printf '%s %s %s\n' "$https_only" "$redirect_https_only" "$url" >> "$MOCK_CURL_L
 if [ "${MOCK_MODE:-}" = "fail-latest" ]; then
   exit 7
 fi
+if [ "${MOCK_MODE:-}" = "foreign-latest" ]; then
+  printf 'https://github.com/other-org/other-repo/releases/tag/duet-v9.9.9'
+  exit 0
+fi
 case "$url" in
   */versions.json) cp "$MOCK_MANIFEST" "$out" ;;
   */duet-bun-linux-x64) cp "$MOCK_PAYLOAD" "$out" ;;
@@ -124,14 +128,54 @@ grep -Fq 'invalid file name' "$TMP_ROOT/traversal.log" || fail "path traversal w
 [ "$(wc -l < "$CURL_LOG" | tr -d ' ')" = "1" ] || fail "binary download was attempted for an invalid filename"
 pass "manifest path traversal is rejected before binary download"
 
-# Invalid tags must not be interpolated into release URLs.
+# Leading-dash filenames must also be rejected before binary download.
+cat > "$MANIFEST" <<'EOF'
+{"assets":{"linux-x64":{"file":"-bad-file","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}}}
+EOF
 : > "$CURL_LOG"
-if run_installer DUET_VERSION=../outside > "$TMP_ROOT/tag.log" 2>&1; then
-  fail "path-like release tag unexpectedly proceeded"
+if run_installer DUET_VERSION=duet-v1.2.3 > "$TMP_ROOT/dashfile.log" 2>&1; then
+  fail "leading-dash filename unexpectedly installed"
 fi
-grep -Fq 'DUET_VERSION must be a release tag' "$TMP_ROOT/tag.log" || fail "invalid release tag was not rejected clearly"
-[ ! -s "$CURL_LOG" ] || fail "network request was made for an invalid release tag"
-pass "release tag path traversal is rejected before network access"
+grep -Fq 'invalid file name' "$TMP_ROOT/dashfile.log" || fail "leading-dash filename was not rejected clearly"
+[ "$(wc -l < "$CURL_LOG" | tr -d ' ')" = "1" ] || fail "binary download was attempted for a leading-dash filename"
+pass "leading-dash manifest filename is rejected before binary download"
+
+# Malformed SHA-256 digests in the manifest are rejected before binary download.
+cat > "$MANIFEST" <<'EOF'
+{"assets":{"linux-x64":{"file":"duet-bun-linux-x64","sha256":"not-a-sha256"}}}
+EOF
+: > "$CURL_LOG"
+if run_installer DUET_VERSION=duet-v1.2.3 > "$TMP_ROOT/badsha.log" 2>&1; then
+  fail "malformed sha256 unexpectedly proceeded"
+fi
+grep -Fq 'invalid SHA-256 checksum' "$TMP_ROOT/badsha.log" || fail "malformed sha256 was not rejected clearly"
+[ "$(wc -l < "$CURL_LOG" | tr -d ' ')" = "1" ] || fail "binary download was attempted for a malformed sha256"
+pass "malformed manifest SHA-256 is rejected before binary download"
+
+# Checksum mismatch fails closed and installs nothing.
+MISMATCH_BIN_DIR="$TMP_ROOT/mismatch-bin"
+mkdir -p "$MISMATCH_BIN_DIR"
+cat > "$MANIFEST" <<'EOF'
+{"assets":{"linux-x64":{"file":"duet-bun-linux-x64","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}}}
+EOF
+: > "$CURL_LOG"
+if run_installer DUET_BIN_DIR="$MISMATCH_BIN_DIR" DUET_VERSION=duet-v1.2.3 > "$TMP_ROOT/mismatch.log" 2>&1; then
+  fail "checksum mismatch unexpectedly installed"
+fi
+grep -Fq 'could not be verified. Nothing was installed' "$TMP_ROOT/mismatch.log" || fail "checksum mismatch did not fail closed clearly"
+[ ! -e "$MISMATCH_BIN_DIR/duet" ] || fail "checksum mismatch still installed duet binary"
+pass "SHA-256 mismatch fails closed without installing"
+
+# Invalid tags (path traversal, dot segments, leading dash) must not hit the network.
+for bad_tag in "../outside" ".." "-bad"; do
+  : > "$CURL_LOG"
+  if run_installer DUET_VERSION="$bad_tag" > "$TMP_ROOT/tag.log" 2>&1; then
+    fail "invalid release tag '$bad_tag' unexpectedly proceeded"
+  fi
+  grep -Fq 'DUET_VERSION must be a release tag' "$TMP_ROOT/tag.log" || fail "invalid release tag '$bad_tag' was not rejected clearly"
+  [ ! -s "$CURL_LOG" ] || fail "network request was made for invalid release tag '$bad_tag'"
+done
+pass "invalid release tags (traversal, dot-segment, leading dash) are rejected before network access"
 
 # A failed latest lookup must not silently choose an older hard-coded release.
 : > "$CURL_LOG"
@@ -143,5 +187,16 @@ MOCK_MODE=""
 grep -Fq "couldn't determine the latest Duet release" "$TMP_ROOT/latest.log" || fail "latest lookup failure did not produce a clear message"
 [ "$(wc -l < "$CURL_LOG" | tr -d ' ')" = "1" ] || fail "installer continued after latest-release lookup failed"
 pass "latest-release lookup fails closed without an old-version fallback"
+
+# A latest-release redirect to a foreign repository must fail closed.
+: > "$CURL_LOG"
+MOCK_MODE="foreign-latest"
+if run_installer > "$TMP_ROOT/foreign.log" 2>&1; then
+  fail "foreign-repo latest redirect unexpectedly proceeded"
+fi
+MOCK_MODE=""
+grep -Fq "couldn't determine the latest Duet release" "$TMP_ROOT/foreign.log" || fail "foreign-repo redirect did not fail closed"
+[ "$(wc -l < "$CURL_LOG" | tr -d ' ')" = "1" ] || fail "installer fetched manifest after foreign-repo redirect"
+pass "latest-release redirect to a foreign repository fails closed"
 
 printf '[test-install-cli] ALL CHECKS PASSED\n'

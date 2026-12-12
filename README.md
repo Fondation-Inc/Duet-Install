@@ -176,7 +176,9 @@ installer currently has no automated test suite in this repository.
 
 ## Duet Desktop Release Channel (`desktop-v0.0.1`)
 
-Public desktop installers and `electron-updater` channel `duet` metadata are hosted from GitHub Releases in this repository under tags like `desktop-v0.0.1`. See [`desktop-manifest.example.json`](desktop-manifest.example.json) for the canonical release asset layout:
+> **Status:** no `desktop-v*` release has been published yet in `Fondation-Inc/Duet-Install`. Public desktop installers, `electron-updater` feeds, platform code signing, and macOS notarization are pending.
+
+Once published, public desktop installers and `electron-updater` channel `duet` metadata will be hosted from GitHub Releases in this repository under tags like `desktop-v0.0.1`. See [`desktop-manifest.example.json`](desktop-manifest.example.json) for the planned release asset layout:
 
 | Platform / Feed | Asset |
 | --- | --- |

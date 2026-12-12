@@ -1217,10 +1217,39 @@ main() {
     ''|*[!0-9]*) MIN_DISK_MB="$DEFAULT_MIN_DISK_MB" ;;
   esac
 
+  case "$REPO" in
+    */*/*|*..*|/*|*/)
+      die "INVALID_ARGS" "Invalid DUET_SERVER_REPO value: ${REPO}" "Use GitHub owner/repo format (for example Fondation-Inc/Duet-Install)."
+      ;;
+    *[!A-Za-z0-9._/-]*|*[!/]*)
+      case "$REPO" in
+        [A-Za-z0-9]*/*[A-Za-z0-9]*)
+          case "$REPO" in
+            *[!A-Za-z0-9._/-]*)
+              die "INVALID_ARGS" "Invalid DUET_SERVER_REPO value: ${REPO}" "Use GitHub owner/repo format (for example Fondation-Inc/Duet-Install)."
+              ;;
+          esac
+          ;;
+        *)
+          die "INVALID_ARGS" "Invalid DUET_SERVER_REPO value: ${REPO}" "Use GitHub owner/repo format (for example Fondation-Inc/Duet-Install)."
+          ;;
+      esac
+      ;;
+  esac
+
   case "$REQ_VERSION" in
     server-v*|v*) RELEASE_TAG="$REQ_VERSION" ;;
     *) RELEASE_TAG="server-v${REQ_VERSION}" ;;
   esac
+
+  case "$RELEASE_TAG" in
+    ''|[!A-Za-z0-9]*|*[!A-Za-z0-9._+-]*)
+      die "INVALID_ARGS" "Invalid DUET_SERVER_VERSION release tag: ${RELEASE_TAG}" "Pass a plain release tag (for example server-v0.0.1) containing only letters, numbers, dots, underscores, plus signs, and hyphens."
+      ;;
+  esac
+  if [ "${#RELEASE_TAG}" -gt 128 ]; then
+    die "INVALID_ARGS" "Invalid DUET_SERVER_VERSION release tag: ${RELEASE_TAG}" "Release tag must be 128 characters or fewer."
+  fi
 
   DEFAULT_MANIFEST_URL="https://github.com/${REPO}/releases/download/${RELEASE_TAG}/server-manifest.json"
   MANIFEST_URL="${DUET_SERVER_MANIFEST_URL:-$DEFAULT_MANIFEST_URL}"
