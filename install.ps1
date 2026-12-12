@@ -28,6 +28,67 @@ $tmpFile = $null
 function Say($msg) { Write-Host "[duet] $msg" }
 function Die($msg) { throw "[duet] ERROR: $msg" }
 
+# Windows PowerShell 5.1 does not expose the HTTPS-to-HTTP redirect guard
+# that PowerShell 7.4 added to Invoke-WebRequest. Follow redirects explicitly
+# so every request is checked before it is sent.
+function Invoke-VerifiedHttpsRequest {
+  param(
+    [Parameter(Mandatory = $true)][string]$Uri,
+    [string]$OutFile
+  )
+
+  $currentUri = [Uri]$Uri
+  for ($redirectCount = 0; $redirectCount -le 5; $redirectCount++) {
+    if ($currentUri.Scheme -ne 'https' -or $currentUri.UserInfo) {
+      throw "Refusing a non-HTTPS or credential-bearing download URL."
+    }
+
+    $request = [System.Net.HttpWebRequest]::Create($currentUri)
+    $request.AllowAutoRedirect = $false
+    $request.Timeout = 300000
+    $request.ReadWriteTimeout = 300000
+    $request.UserAgent = 'Duet-Installer/1.0'
+    $response = $null
+    try {
+      $response = $request.GetResponse()
+    } catch [System.Net.WebException] {
+      $response = $_.Exception.Response
+      if (-not $response) { throw }
+    }
+
+    $status = [int]$response.StatusCode
+    if ($status -in @(301, 302, 303, 307, 308)) {
+      $location = $response.Headers['Location']
+      $response.Close()
+      if (-not $location) { throw "The HTTPS server returned a redirect without a Location header." }
+      if ($redirectCount -eq 5) { throw "The HTTPS request exceeded five redirects." }
+      $currentUri = [Uri]::new($currentUri, $location)
+      continue
+    }
+
+    if ($status -lt 200 -or $status -ge 300) {
+      $response.Close()
+      throw "The HTTPS server returned HTTP $status."
+    }
+
+    $responseStream = $response.GetResponseStream()
+    try {
+      if ($OutFile) {
+        $fileStream = [System.IO.File]::Create($OutFile)
+        try { $responseStream.CopyTo($fileStream) } finally { $fileStream.Dispose() }
+        return [PSCustomObject]@{ Uri = $currentUri }
+      }
+
+      $reader = [System.IO.StreamReader]::new($responseStream)
+      try { $content = $reader.ReadToEnd() } finally { $reader.Dispose() }
+      return [PSCustomObject]@{ Uri = $currentUri; Content = $content }
+    } finally {
+      $responseStream.Dispose()
+      $response.Dispose()
+    }
+  }
+}
+
 $version = if ($env:DUET_VERSION) { $env:DUET_VERSION } elseif ($env:FABLE_VERSION) { $env:FABLE_VERSION } else { $null }
 $repo = "Fondation-Inc/Duet-Install"
 if ($PSVersionTable.PSVersion.Major -le 5) {
@@ -35,14 +96,14 @@ if ($PSVersionTable.PSVersion.Major -le 5) {
 }
 if (-not $version) {
   try {
-    $latest = & {
-      $ProgressPreference = 'SilentlyContinue'
-      Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/$repo/releases/latest" -TimeoutSec 30
-    }
-    $latestUrl = if ($latest.BaseResponse.ResponseUri) { $latest.BaseResponse.ResponseUri.AbsoluteUri } else { $latest.BaseResponse.RequestMessage.RequestUri.AbsoluteUri }
-    if ($latestUrl -notmatch '/releases/tag/([^/]+)$') { throw "No release tag in redirect" }
-    $version = $Matches[1]
-  } catch { $version = "duet-v0.0.1" }
+    $latest = Invoke-VerifiedHttpsRequest -Uri "https://github.com/$repo/releases/latest"
+    $latestPathMatch = [regex]::Match($latest.Uri.AbsolutePath, '^/Fondation-Inc/Duet-Install/releases/tag/([^/]+)$')
+    if ($latest.Uri.Host -ine 'github.com' -or -not $latestPathMatch.Success) { throw "No Duet release tag in redirect" }
+    $version = $latestPathMatch.Groups[1].Value
+  } catch { Die "Could not determine the latest Duet release. Check your network connection or set DUET_VERSION." }
+}
+if ($version -notmatch '^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$') {
+  Die "DUET_VERSION must be a release tag containing only letters, numbers, dots, underscores, plus signs, and hyphens."
 }
 # The folder name FableCode is kept on purpose: existing installs already
 # have it on their user PATH, and moving it would break their updates.
@@ -61,10 +122,8 @@ Say "Installing Duet $version on Windows ($platformKey)."
 $versionsUrl = "https://raw.githubusercontent.com/$repo/$version/versions.json"
 Say "Fetching release metadata ($versionsUrl)..."
 try {
-  $versions = & {
-    $ProgressPreference = 'SilentlyContinue'
-    Invoke-RestMethod -Uri $versionsUrl
-  }
+  $versionsResponse = Invoke-VerifiedHttpsRequest -Uri $versionsUrl
+  $versions = $versionsResponse.Content | ConvertFrom-Json
 } catch {
   Die "Could not download versions.json for $version. Check your network connection."
 }
@@ -73,6 +132,8 @@ if (-not $asset) { Die "No binary listed for platform '$platformKey' in $version
 $file = $asset.file
 $expectedSha = $asset.sha256
 if (-not $file -or -not $expectedSha) { Die "Could not read the file name or checksum for '$platformKey' from versions.json." }
+if ($file -notmatch '^[A-Za-z0-9][A-Za-z0-9._+-]{0,254}$') { Die "The release contains an invalid file name for '$platformKey'." }
+if ($expectedSha -notmatch '^[A-Fa-f0-9]{64}$') { Die "The release contains an invalid SHA-256 checksum for '$platformKey'." }
 
 # --- download + verify ------------------------------------------------------
 $tmpDir = Join-Path $env:TEMP ("duet-install-" + [Guid]::NewGuid().ToString("N"))
@@ -81,10 +142,7 @@ try {
   $downloadUrl = "https://github.com/$repo/releases/download/$version/$file"
   $tmpFile = Join-Path $tmpDir $file
   Say "Downloading $file..."
-  & {
-    $ProgressPreference = 'SilentlyContinue'
-    Invoke-WebRequest -UseBasicParsing -Uri $downloadUrl -OutFile $tmpFile -TimeoutSec 300
-  }
+  Invoke-VerifiedHttpsRequest -Uri $downloadUrl -OutFile $tmpFile | Out-Null
   Say "Verifying SHA-256 checksum..."
   $actualSha = (Get-FileHash -Algorithm SHA256 -Path $tmpFile).Hash.ToLower()
   if ($actualSha -ne $expectedSha.ToLower()) {
@@ -119,13 +177,23 @@ try {
 
 # --- user PATH ---------------------------------------------------------------
 $userPath = [System.Environment]::GetEnvironmentVariable("Path", "User")
-if (@($userPath -split ';' | ForEach-Object { $_.TrimEnd('\') }) -notcontains $binDir.TrimEnd('\')) {
-  [System.Environment]::SetEnvironmentVariable("Path", "$userPath;$binDir", "User")
-  Say "Added $binDir to your user PATH. Open a NEW terminal window to use it."
+$normalizedBinDir = $binDir.TrimEnd('\', '/')
+$userPathEntries = @($userPath -split ';' | ForEach-Object { $_.Trim().TrimEnd('\', '/') } | Where-Object { $_ })
+if ($userPathEntries -notcontains $normalizedBinDir) {
+  $updatedUserPath = if ([string]::IsNullOrWhiteSpace($userPath)) { $binDir } else { "$userPath;$binDir" }
+  try {
+    [System.Environment]::SetEnvironmentVariable("Path", $updatedUserPath, "User")
+    Say "Added $binDir to your user PATH. Open a NEW terminal window to use it."
+  } catch {
+    Say "Warning: Duet is installed, but Windows could not update your user PATH. Add $binDir to PATH manually."
+  }
 } else {
   Say "$binDir is already on your user PATH."
 }
-$env:Path = "$binDir;" + $env:Path
+$processPathEntries = @($env:Path -split ';' | ForEach-Object { $_.Trim().TrimEnd('\', '/') } | Where-Object { $_ })
+if ($processPathEntries -notcontains $normalizedBinDir) {
+  $env:Path = if ([string]::IsNullOrEmpty($env:Path)) { $binDir } else { "$binDir;$env:Path" }
+}
 
 # --- verify -----------------------------------------------------------------
 Say "Verifying the install..."

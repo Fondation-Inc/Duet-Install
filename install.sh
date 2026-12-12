@@ -93,7 +93,7 @@ cleanup() { stop_spinner; [ -z "$TMP_DIR" ] || rm -rf "$TMP_DIR"; [ -z "$STAGED_
 trap cleanup EXIT
 
 download() {
-  HTTP_CODE="$(curl -fsSL --retry 2 --connect-timeout 10 --max-time 300 -w '%{http_code}' "$1" -o "$2" 2>/dev/null)" && return 0
+  HTTP_CODE="$(curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 10 --max-time 300 -w '%{http_code}' "$1" -o "$2" 2>/dev/null)" && return 0
   case "$HTTP_CODE" in
     404) die "Sorry, this release or download could not be found (HTTP 404). Check DUET_VERSION and try again." ;;
     [45][0-9][0-9]) die "Sorry, the download server returned HTTP $HTTP_CODE. Please try again later." ;;
@@ -152,12 +152,16 @@ main() {
   # versions.json is the single source of truth for file names and checksums.
   TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/duet-install.XXXXXXXXXX")" || die "Something went wrong. Please try again."
   if [ -z "$VERSION" ]; then
-    LATEST_URL="$(curl -fsSL --retry 2 --connect-timeout 10 --max-time 30 -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" 2>/dev/null)" || LATEST_URL=""
+    LATEST_URL="$(curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 10 --max-time 30 -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" 2>/dev/null)" || LATEST_URL=""
     case "$LATEST_URL" in
-      https://github.com/*/releases/tag/?*) VERSION="${LATEST_URL##*/}" ;;
-      *) VERSION="duet-v0.0.1" ;;
+      "https://github.com/$REPO/releases/tag/"*) VERSION="${LATEST_URL##*/}" ;;
+      *) die "Sorry, couldn't determine the latest Duet release. Check your connection or set DUET_VERSION." ;;
     esac
   fi
+  case "$VERSION" in
+    ''|[!A-Za-z0-9]*|*[!A-Za-z0-9._+-]*) die "Sorry, DUET_VERSION must be a release tag containing only letters, numbers, dots, underscores, plus signs, and hyphens." ;;
+  esac
+  [ "${#VERSION}" -le 128 ] || die "Sorry, DUET_VERSION must be a release tag containing only letters, numbers, dots, underscores, plus signs, and hyphens."
   VERSIONS_URL="https://raw.githubusercontent.com/$REPO/$VERSION/versions.json"
   download "$VERSIONS_URL" "$TMP_DIR/versions.json"
   ASSET_JSON=""
@@ -168,12 +172,20 @@ main() {
   FILE="$(printf '%s' "$ASSET_JSON" | sed -n 's/.*"file"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
   EXPECTED_SHA="$(printf '%s' "$ASSET_JSON" | sed -n 's/.*"sha256"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
   [ -n "$FILE" ] && [ -n "$EXPECTED_SHA" ] || die "Sorry, the download didn't work. Check your connection and try again."
+  case "$FILE" in
+    [!A-Za-z0-9]*|*[!A-Za-z0-9._+-]*) die "Sorry, the release contains an invalid file name." ;;
+  esac
+  [ "${#FILE}" -le 255 ] || die "Sorry, the release contains an invalid file name."
+  [ "${#EXPECTED_SHA}" -eq 64 ] || die "Sorry, the release contains an invalid SHA-256 checksum."
+  case "$EXPECTED_SHA" in
+    *[!A-Fa-f0-9]*) die "Sorry, the release contains an invalid SHA-256 checksum." ;;
+  esac
+  EXPECTED_SHA="$(printf '%s' "$EXPECTED_SHA" | tr 'A-F' 'a-f')"
 
   # --- download + verify --------------------------------------------------
   DOWNLOAD_URL="https://github.com/$REPO/releases/download/$VERSION/$FILE"
-  case "$FILE" in */*|.|..) die "Sorry, the release contains an invalid file name." ;; esac
   download "$DOWNLOAD_URL" "$TMP_DIR/$FILE"
-  ACTUAL_SHA="$(cd "$TMP_DIR" && $SHA_CMD "$FILE" | awk '{print $1}')"
+  ACTUAL_SHA="$(cd "$TMP_DIR" && $SHA_CMD "$FILE" | awk '{print $1}' | tr 'A-F' 'a-f')"
   [ "$ACTUAL_SHA" = "$EXPECTED_SHA" ] || die "Sorry, the download could not be verified. Nothing was installed. Please try again."
 
   # --- install ------------------------------------------------------------

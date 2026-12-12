@@ -4,8 +4,8 @@
   "release": "desktop-v0.0.1",
   "version": "0.0.1",
   "channel": "duet",
-  "repository": "leonnett/duet-install",
-  "releaseBaseUrl": "https://github.com/leonnett/duet-install/releases/download/desktop-v0.0.1",
+  "repository": "Fondation-Inc/Duet-Install",
+  "releaseBaseUrl": "https://github.com/Fondation-Inc/Duet-Install/releases/download/desktop-v0.0.1",
   "checksumsFile": "SHA256SUMS.txt",
   "assets": {
     "darwin-arm64": {
@@ -54,6 +54,6 @@
   },
   "verification": {
     "checksums": "SHA256SUMS.txt",
-    "note": "Example layout only. Populate real SHA-256 digests and electron-updater SHA-512 YAML feeds from signed desktop-v0.0.1 build artifacts at release time."
+    "note": "Example layout only. Populate real SHA-256 digests and electron-updater SHA-512 YAML feeds from actual desktop release artifacts. Verify and document platform signing and notarization separately; checksums are not signatures."
   }
 }
