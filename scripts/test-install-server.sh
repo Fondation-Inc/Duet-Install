@@ -72,6 +72,12 @@ if missing:
     raise SystemExit(f"Missing required desktop asset names: {missing}")
 if doc.get("channel") != "duet" or doc.get("release") != "desktop-v0.0.1":
     raise SystemExit("Unexpected channel or release in desktop-manifest.example.json")
+if doc.get("repository") != "Fondation-Inc/Duet-Install":
+    raise SystemExit("Desktop manifest example points at the wrong release repository")
+if doc.get("releaseBaseUrl") != "https://github.com/Fondation-Inc/Duet-Install/releases/download/desktop-v0.0.1":
+    raise SystemExit("Desktop manifest example has an incorrect release base URL")
+if "checksums are not signatures" not in doc.get("verification", {}).get("note", ""):
+    raise SystemExit("Desktop manifest example must distinguish hashes from signatures")
 PY
   pass "JSON validation for desktop-manifest.example.json and versions.json"
 

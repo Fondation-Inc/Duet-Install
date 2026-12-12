@@ -26,7 +26,13 @@ Windows (PowerShell, not as Administrator):
 irm https://duet.lat/install.ps1 | iex
 ```
 
+The Windows installer supports PowerShell 5.1 or later on Windows 10 version
+1809 or later, on x64 and ARM64. It installs for the current user and does not
+need an elevated shell.
+
 The installer downloads the prebuilt Duet binary for your platform from this repository's GitHub release, verifies its SHA-256 checksum, and installs it as `duet` in your user bin directory (`~/.local/bin` on macOS/Linux, `%LOCALAPPDATA%\FableCode\bin` on Windows). It also installs `fable` and `tera` as compatibility aliases for the same binary. The Windows folder name `FableCode` is kept on purpose: existing installs already have it on their user PATH.
+
+Downloads require HTTPS, including redirects. The checksum check detects a file that differs from the release's `versions.json`; because both are served from the same GitHub release path, it is not an independent publisher signature or provenance check.
 
 No source checkout, no build step, no account needed to install. No other software is installed.
 
@@ -43,7 +49,8 @@ duet doctor
 Re-run the same install command to install the latest release (or set
 `DUET_VERSION`, e.g. `DUET_VERSION=duet-v0.0.1`, to install a different
 release; `FABLE_VERSION` still works as a fallback). If latest-release lookup
-fails, the installer falls back to duet-v0.0.1. Your data in `~/.duet` is kept.
+fails, the installer stops and asks you to retry or set `DUET_VERSION`; it
+does not silently install an older release. Your data in `~/.duet` is kept.
 
 Version overrides are literal release tags, not normalized version numbers.
 Use `duet-v0.0.1`, not `0.0.1` or `v0.0.1`: the latter forms are not aliases
@@ -156,8 +163,14 @@ curl -fsSL https://duet.lat/install-server.sh | DUET_JSON=1 bash
 Verify locally with the mock HTTP test suite (cleans up `/tmp` automatically):
 
 ```sh
+./scripts/test-install-cli.sh
 ./scripts/test-install-server.sh
 ```
+
+The CLI test mocks the macOS/Linux download flow and validates install,
+redirect restrictions, release-tag checks, filename checks, and latest-release
+failure behavior. The server test covers the Linux host bootstrap. The Windows
+installer currently has no automated test suite in this repository.
 
 ---
 
@@ -177,7 +190,7 @@ Public desktop installers and `electron-updater` channel `duet` metadata are hos
 | `electron-updater` Linux feed (`duet` channel) | `duet-linux.yml` |
 | Release checksums | `SHA256SUMS.txt` |
 
-> Note: [`desktop-manifest.example.json`](desktop-manifest.example.json) documents the expected `desktop-v0.0.1` asset layout only; real SHA-256 digests and `electron-updater` YAML feeds are generated from signed release binaries when `desktop-v0.0.1` is published.
+> Note: [`desktop-manifest.example.json`](desktop-manifest.example.json) documents an example asset layout only. Real SHA-256 digests and `electron-updater` YAML feeds must come from actual desktop release artifacts. Verify and document platform signing and notarization separately; checksums are not signatures.
 
 ---
 
@@ -190,6 +203,7 @@ Public desktop installers and `electron-updater` channel `duet` metadata are hos
 | `install-server.sh` | Idempotent Linux host bootstrap for Duet Desktop's remote-computer flow (`DUET_JSON=1` emits NDJSON for the SSH "Add your own server" flow) |
 | `versions.json` | Release manifest: tag, version, per-platform file names and SHA-256. Served at `main/versions.json` and read by the installers and `duet update` |
 | `desktop-manifest.example.json` | Template for a future Desktop release manifest |
+| `scripts/test-install-cli.sh` | Offline test harness for the macOS/Linux CLI installer |
 | `scripts/test-install-server.sh` | Local test harness for `install-server.sh` |
 
 ## How the installer reaches users
